@@ -259,6 +259,7 @@ test('4. 跨社團隔離', async () => {
       date: '2026-01-01',
       category: '',
       eventId: '',
+      registrationId: '',
       note: '',
       ...stamp(coreB.uid),
     }),
@@ -418,6 +419,7 @@ test('7. 活動報名、簽到與收費', async () => {
     note: '',
     checkedIn: false,
     paid: false,
+    transactionId: '',
     ...stamp(guest.uid),
     ...extra,
   });
@@ -494,6 +496,7 @@ test('8. 財務收支與結餘', async () => {
     date: localDate(),
     category: '測試',
     eventId: '',
+    registrationId: '',
     note: '',
     ...stamp(finance.uid),
   });
@@ -714,6 +717,7 @@ test('11. 活動回饋表單與回覆', async () => {
     note: '',
     checkedIn: false,
     paid: false,
+    transactionId: '',
     ...stamp(stranger.uid),
   });
 
@@ -761,5 +765,165 @@ test('11. 活動回饋表單與回覆', async () => {
       ...stamp(coreB.uid),
     }),
     '未啟用回饋模組的社團不能建立表單',
+  );
+});
+
+test('12. 已收費名單記入財務', async () => {
+  const finance = await as('financeA');
+  const regPath = `clubs/${A}/events/${eventId}/registrations/${users.guest.uid}`;
+  const event = await db.get(`clubs/${A}/events/${eventId}`);
+  let registration = await db.get(regPath);
+  assert.equal(registration.paid, true);
+  assert.equal(registration.transactionId, '');
+  const entry = (uid, amount = event.fee, category = '活動收費') => {
+    const txId = db.newId();
+    const now = Date.now();
+    return {
+      txId,
+      writes: [
+        db.write(`clubs/${A}/transactions/${txId}`, {
+          title: '冬至聚會 報名費 參加者',
+          type: 'income',
+          amount,
+          date: localDate(),
+          category,
+          eventId,
+          registrationId: users.guest.uid,
+          note: '由報名收費產生',
+          createdAt: now,
+          updatedAt: now,
+          createdBy: uid,
+        }),
+        db.write(regPath, { ...registration, transactionId: txId, updatedAt: now }, registration),
+      ],
+    };
+  };
+
+  await as('officerA');
+  await denied(db.commit(entry(users.officerA.uid).writes), '一般幹部不能記入財務');
+
+  await as('financeA');
+  await denied(db.commit(entry(finance.uid, event.fee + 1).writes), '入帳金額必須等於活動費用');
+  await denied(
+    db.save(`clubs/${A}/transactions/${db.newId()}`, {
+      title: '沒有對上報名',
+      type: 'income',
+      amount: event.fee,
+      date: localDate(),
+      category: '活動收費',
+      eventId,
+      registrationId: users.guest.uid,
+      note: '',
+      ...stamp(finance.uid),
+    }),
+    '沒有同時更新報名就不能入帳',
+  );
+
+  const posted = entry(finance.uid);
+  await db.commit(posted.writes);
+  registration = await db.get(regPath);
+  assert.equal(registration.transactionId, posted.txId);
+  const tx = await db.get(`clubs/${A}/transactions/${posted.txId}`);
+  assert.equal(tx.amount, event.fee);
+  assert.equal(tx.registrationId, users.guest.uid);
+  const before = balance(await db.list(`clubs/${A}/transactions`));
+
+  await denied(db.commit(entry(finance.uid).writes), '已入帳的報名不能再次入帳');
+  assert.equal(balance(await db.list(`clubs/${A}/transactions`)), before, '重複入帳不會改變結餘');
+
+  await denied(
+    db.save(regPath, { ...registration, paid: false, updatedAt: Date.now() }, registration),
+    '已入帳不能改回未收費',
+  );
+  await denied(
+    db.save(
+      `clubs/${A}/transactions/${posted.txId}`,
+      { ...tx, amount: tx.amount + 100, updatedAt: Date.now() },
+      tx,
+    ),
+    '收費產生的帳目不能改金額',
+  );
+  await as('coreA');
+  await denied(db.remove(`clubs/${A}/transactions/${posted.txId}`, tx), '收費產生的帳目不能刪除');
+
+  await as('guest');
+  await denied(
+    db.save(
+      regPath,
+      { ...registration, transactionId: 'forged', updatedAt: Date.now() },
+      registration,
+    ),
+    '參加者不能改入帳編號',
+  );
+});
+
+test('13. 盲注計時跨裝置', async () => {
+  const officer = await as('officerA');
+  const deadline = Date.now() + 600000;
+  await db.save(`clubs/${A}/timerLive/current`, {
+    text: '25,50,0,10\n50,100,0,10',
+    index: 0,
+    remaining: 600,
+    running: true,
+    finished: false,
+    deadline,
+    ...stamp(officer.uid),
+  });
+  const first = await db.get(`clubs/${A}/timerLive/current`);
+  const second = await db.get(`clubs/${A}/timerLive/current`);
+  assert.equal(first.deadline, deadline);
+  assert.equal(second.deadline, first.deadline, '另一台讀到同一個截止時間');
+  assert.equal(second.running, true);
+
+  await rejected(
+    db.save(
+      `clubs/${A}/timerLive/current`,
+      { ...first, remaining: 10, updatedAt: Date.now() },
+      { ...first, _updateTime: '2000-01-01T00:00:00.000000Z' },
+    ),
+    '過期的計時不能覆蓋',
+  );
+  assert.equal((await db.get(`clubs/${A}/timerLive/current`)).remaining, 600);
+
+  await db.save(
+    `clubs/${A}/timerLive/current`,
+    { ...first, running: false, deadline: 0, remaining: 500, updatedAt: Date.now() },
+    first,
+  );
+  const paused = await db.get(`clubs/${A}/timerLive/current`);
+  assert.equal(paused.running, false);
+  assert.equal(paused.deadline, 0);
+  assert.equal(paused.remaining, 500);
+
+  await denied(
+    db.save(
+      `clubs/${A}/timerLive/current`,
+      {
+        ...paused,
+        running: true,
+        finished: true,
+        deadline: Date.now() + 1000,
+        updatedAt: Date.now(),
+      },
+      paused,
+    ),
+    '不能同時在跑又已結束',
+  );
+
+  await as('memberA');
+  await denied(db.get(`clubs/${A}/timerLive/current`), '社員不能讀取計時');
+
+  const coreB = await as('coreB');
+  await denied(
+    db.save(`clubs/${B}/timerLive/current`, {
+      text: '25,50,0,10',
+      index: 0,
+      remaining: 600,
+      running: false,
+      finished: false,
+      deadline: 0,
+      ...stamp(coreB.uid),
+    }),
+    '未啟用計時模組不能使用',
   );
 });

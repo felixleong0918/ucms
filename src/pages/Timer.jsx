@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context.jsx';
-import { parseLevels, timerStart, advanceTimer } from '../domain.mjs';
+import * as db from '../firebase.mjs';
+import { parseLevels, timerStart, advanceTimer, timerDocument } from '../domain.mjs';
 import {
   Header,
   Button,
@@ -14,8 +15,9 @@ import {
   Confirm,
 } from '../components/ui.jsx';
 const DEFAULT = '25,50,0,15\n50,100,0,15\n75,150,0,15\n休息,5\n100,200,200,15\n150,300,300,15';
+const livePath = (clubId) => `clubs/${clubId}/timerLive/current`;
 export default function Timer() {
-  const { clubId, data, save, notify } = useApp();
+  const { clubId, data, save, notify, user } = useApp();
   const key = 'ucms-timer-' + clubId;
   const [snapshot] = useState(() => {
     try {
@@ -47,6 +49,62 @@ export default function Timer() {
     [confirming, setConfirming] = useState(null),
     [error, setError] = useState(null);
   const display = useRef();
+  const remoteRef = useRef(null);
+  const writingRef = useRef(false);
+  const textRef = useRef(text);
+  const levelsRef = useRef(levels);
+  const stateRef = useRef(state);
+  textRef.current = text;
+  levelsRef.current = levels;
+  stateRef.current = state;
+  function adopt(doc) {
+    const ls = parseLevels(doc.text);
+    const index = Math.min(Math.max(doc.index, 0), ls.length - 1);
+    const base = {
+      index,
+      remaining: doc.remaining,
+      running: doc.running,
+      finished: doc.finished,
+      deadline: doc.deadline,
+    };
+    remoteRef.current = doc;
+    setText(doc.text);
+    setLevels(ls);
+    setState(doc.running ? advanceTimer(ls, base, Date.now()) : { ...base, deadline: 0 });
+  }
+  async function persist(nextText, nextState) {
+    writingRef.current = true;
+    try {
+      const existing = remoteRef.current;
+      const now = Date.now();
+      await db.save(
+        livePath(clubId),
+        {
+          ...timerDocument(nextText, nextState),
+          createdAt: existing?.createdAt || now,
+          createdBy: existing?.createdBy || user.uid,
+          updatedAt: now,
+        },
+        existing,
+      );
+      remoteRef.current = await db.get(livePath(clubId));
+    } catch (e) {
+      if (e.code === 'FAILED_PRECONDITION') {
+        const saved = await db.get(livePath(clubId));
+        if (saved) adopt(saved);
+        throw Error('另一台裝置剛剛更新了計時，已改為顯示最新狀態');
+      }
+      throw e;
+    } finally {
+      writingRef.current = false;
+    }
+  }
+  async function publish(nextText, nextLevels, nextState) {
+    setText(nextText);
+    setLevels(nextLevels);
+    setState(nextState);
+    await persist(nextText, nextState);
+  }
   useEffect(() => {
     if (!state.running) return;
     const t = setInterval(() => setState((s) => advanceTimer(levels, s, Date.now())), 250);
@@ -57,33 +115,65 @@ export default function Timer() {
       localStorage.setItem(key, JSON.stringify({ text, state }));
     } catch {}
   }, [key, text, state]);
+  useEffect(() => {
+    let stop = false;
+    remoteRef.current = null;
+    async function pull() {
+      if (writingRef.current || stop) return;
+      try {
+        const doc = await db.get(livePath(clubId));
+        if (stop || writingRef.current || !doc) return;
+        const known = remoteRef.current?._updateTime;
+        if (known && doc._updateTime <= known) return;
+        adopt(doc);
+      } catch (e) {
+        if (!stop) setError(e);
+      }
+    }
+    pull();
+    const t = setInterval(pull, 2000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [clubId]);
   function apply(value) {
     const ls = parseLevels(value);
-    setText(value);
-    setLevels(ls);
-    setState(timerStart(ls));
+    return publish(value, ls, timerStart(ls));
   }
-  const level = levels[state.index];
-  function toggle() {
-    setState((s) =>
-      s.running
-        ? { ...advanceTimer(levels, s, Date.now()), running: false }
-        : s.finished
-          ? s
-          : { ...s, running: true, deadline: Date.now() + s.remaining * 1000 },
-    );
+  const safeIndex = Math.min(Math.max(state.index, 0), Math.max(levels.length - 1, 0));
+  const level = levels[safeIndex];
+  async function toggle() {
+    const s = stateRef.current;
+    if (s.finished) return;
+    const next = s.running
+      ? { ...advanceTimer(levelsRef.current, s, Date.now()), running: false, deadline: 0 }
+      : { ...s, running: true, deadline: Date.now() + s.remaining * 1000 };
+    try {
+      await publish(textRef.current, levelsRef.current, next);
+    } catch (e) {
+      setError(e);
+    }
   }
-  const next = () =>
-    setState((s) =>
-      s.index + 1 < levels.length
+  async function next() {
+    const s = stateRef.current;
+    const ls = levelsRef.current;
+    const following =
+      s.index + 1 < ls.length
         ? {
             ...s,
             index: s.index + 1,
-            remaining: levels[s.index + 1].seconds,
-            deadline: s.running ? Date.now() + levels[s.index + 1].seconds * 1000 : 0,
+            remaining: ls[s.index + 1].seconds,
+            deadline: s.running ? Date.now() + ls[s.index + 1].seconds * 1000 : 0,
+            finished: false,
           }
-        : { ...s, finished: true, running: false, remaining: 0 },
-    );
+        : { ...s, finished: true, running: false, remaining: 0, deadline: 0 };
+    try {
+      await publish(textRef.current, ls, following);
+    } catch (e) {
+      setError(e);
+    }
+  }
   return (
     <>
       <Header title="專注賽事的每一刻。">
@@ -141,8 +231,9 @@ export default function Timer() {
             onClick={() =>
               setConfirming({
                 title: '重設計時',
-                message: '重設目前計時，從第一級開始？',
-                run: () => setState(timerStart(levels)),
+                message: '重設目前計時，從第一級開始？其他裝置會一起回到第一級。',
+                run: () =>
+                  publish(textRef.current, levelsRef.current, timerStart(levelsRef.current)),
               })
             }
           >
@@ -153,7 +244,7 @@ export default function Timer() {
           {state.finished
             ? '本場計時已完成'
             : state.running
-              ? '計時中 · 背景分頁返回後會依實際時間校正'
+              ? '計時中 · 其他裝置依同一個截止時間校正'
               : state.index === 0 && state.remaining === levels[0].seconds
                 ? '尚未開始'
                 : '已暫停'}
@@ -199,7 +290,10 @@ export default function Timer() {
             </tr>
           ))}
         </Table>
-        <p className="caption">計時狀態保存在這台瀏覽器，不跨裝置同步。</p>
+        <p className="caption">
+          計時狀態存在這個社團的共用文件，約每 2
+          秒同步到其他裝置。還沒開始同步前，這台瀏覽器會先保留一份備份。
+        </p>
       </Panel>
       {editing && (
         <Modal title="設定盲注級別" onClose={() => setEditing(false)}>
@@ -207,7 +301,7 @@ export default function Timer() {
             onCancel={() => setEditing(false)}
             submitLabel="套用並重設"
             onSubmit={async (f) => {
-              apply(f.get('levels'));
+              await apply(f.get('levels'));
               setEditing(false);
             }}
           >
@@ -218,7 +312,7 @@ export default function Timer() {
               rows={10}
               required
             />
-            <p className="caption">套用後會重設計時至第一級。</p>
+            <p className="caption">套用後會重設計時至第一級，並同步到其他裝置。</p>
           </SaveForm>
         </Modal>
       )}
@@ -228,11 +322,7 @@ export default function Timer() {
           confirmLabel="確定重設"
           onClose={() => setConfirming(null)}
           onConfirm={async () => {
-            try {
-              confirming.run();
-            } catch (err) {
-              setError(err);
-            }
+            await confirming.run();
           }}
         >
           {confirming.message}

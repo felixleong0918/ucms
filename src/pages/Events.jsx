@@ -1,7 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../context.jsx';
 import * as db from '../firebase.mjs';
-import { money, cents, toInputDate, dateTime, validEvent, localDate } from '../domain.mjs';
+import {
+  money,
+  cents,
+  toInputDate,
+  dateTime,
+  validEvent,
+  localDate,
+  financial,
+  feeLedgerEntries,
+  registrationLink,
+} from '../domain.mjs';
 import { exportExcel } from '../export.mjs';
 import {
   Header,
@@ -152,7 +162,7 @@ export function EventForm({ event, onClose }) {
   );
 }
 export function EventDetail({ event, onClose, onEdit }) {
-  const { path, clubId, notify } = useApp();
+  const { path, clubId, notify, role, user, reload } = useApp();
   const [rows, setRows] = useState([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(null),
@@ -173,14 +183,61 @@ export function EventDetail({ event, onClose, onEdit }) {
     load();
   }, [event.id]);
   async function toggle(r, key) {
+    if (key === 'paid' && r.paid && registrationLink(r)) {
+      setError(Error('這筆報名已記入財務，不能改回未收費'));
+      return;
+    }
     setBusy(r.id);
     try {
       await db.save(
         path('events', event.id) + '/registrations/' + r.id,
-        { ...r, [key]: !r[key], updatedAt: Date.now() },
+        { ...r, transactionId: registrationLink(r), [key]: !r[key], updatedAt: Date.now() },
         r,
       );
       await load();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy('');
+    }
+  }
+  async function postFees() {
+    if (!financial(role)) {
+      setError(Error('只有核心幹部與財務幹部可以記入財務'));
+      return;
+    }
+    let entries;
+    try {
+      entries = feeLedgerEntries(event, rows);
+    } catch (e) {
+      setError(e);
+      return;
+    }
+    setBusy('post');
+    setError(null);
+    try {
+      const now = Date.now();
+      await db.commit(
+        entries.flatMap(({ registration, transaction }) => {
+          const id = db.newId();
+          return [
+            db.write(path('transactions', id), {
+              ...transaction,
+              createdAt: now,
+              createdBy: user.uid,
+              updatedAt: now,
+            }),
+            db.write(
+              path('events', event.id) + '/registrations/' + registration.id,
+              { ...registration, transactionId: id, paid: true, updatedAt: now },
+              registration,
+            ),
+          ];
+        }),
+      );
+      await load();
+      reload();
+      notify(`已記入 ${entries.length} 筆收入`);
     } catch (e) {
       setError(e);
     } finally {
@@ -242,10 +299,19 @@ export function EventDetail({ event, onClose, onEdit }) {
       <div className="toolbar">
         <h3>報名名單 · {rows.length} 人</h3>
         <Search value={search} onChange={setSearch} placeholder="搜尋姓名、學號、郵件" />
+        {financial(role) && (
+          <Button kind="primary" busy={busy === 'post'} onClick={postFees}>
+            將已收費記入財務
+          </Button>
+        )}
       </div>
       <p className="caption">
         已簽到 {rows.filter((r) => r.checkedIn).length} 人 · 已收費{' '}
-        {rows.filter((r) => r.paid).length} 人。收費狀態不會自動建立財務帳目。
+        {rows.filter((r) => r.paid).length} 人 · 已入帳{' '}
+        {rows.filter((r) => registrationLink(r)).length} 人。
+        {financial(role)
+          ? '記入財務會為每位已收費、尚未入帳的參加者建立一筆收入，金額等於活動費用。'
+          : '記入財務由核心幹部或財務幹部操作。'}
       </p>
       <ErrorBox error={error} retry={load} />
       {loading ? (
@@ -271,8 +337,12 @@ export function EventDetail({ event, onClose, onEdit }) {
                 </Button>
               </td>
               <td>
-                <Button busy={busy === r.id} onClick={() => toggle(r, 'paid')}>
-                  {r.paid ? '已收費' : '確認收費'}
+                <Button
+                  busy={busy === r.id}
+                  disabled={Boolean(registrationLink(r))}
+                  onClick={() => toggle(r, 'paid')}
+                >
+                  {registrationLink(r) ? '已入帳' : r.paid ? '已收費' : '確認收費'}
                 </Button>
               </td>
             </tr>

@@ -117,7 +117,7 @@ export default function Finance() {
                     <Button kind="text" onClick={() => setEdit(r)}>
                       編輯
                     </Button>
-                    {role === 'core' && (
+                    {role === 'core' && !r.registrationId && (
                       <Button kind="text" onClick={() => setDeleting(r)}>
                         刪除
                       </Button>
@@ -134,17 +134,19 @@ export default function Finance() {
           <SaveForm
             onCancel={() => setEdit(null)}
             onSubmit={async (f) => {
-              const amount = cents(f.get('amount'));
+              const linked = Boolean(edit.registrationId);
+              const amount = linked ? edit.amount : cents(f.get('amount'));
               if (!amount) throw Error('金額需大於零');
               await save(
                 'transactions',
                 {
                   title: f.get('title').trim(),
-                  type: f.get('type'),
+                  type: linked ? edit.type : f.get('type'),
                   amount,
                   date: f.get('date'),
                   category: f.get('category').trim(),
-                  eventId: f.get('eventId'),
+                  eventId: linked ? edit.eventId || '' : f.get('eventId'),
+                  registrationId: edit.registrationId || '',
                   note: f.get('note').trim(),
                 },
                 edit.id ? edit : null,
@@ -158,6 +160,7 @@ export default function Finance() {
                 label="類型"
                 name="type"
                 defaultValue={edit.type || 'income'}
+                disabled={Boolean(edit.registrationId)}
                 options={[
                   { value: 'income', label: '收入' },
                   { value: 'expense', label: '支出' },
@@ -170,6 +173,7 @@ export default function Finance() {
                 min="0.01"
                 step="0.01"
                 required
+                readOnly={Boolean(edit.registrationId)}
                 defaultValue={edit.amount ? edit.amount / 100 : ''}
               />
               <Field
@@ -191,13 +195,18 @@ export default function Finance() {
               label="關聯活動"
               name="eventId"
               defaultValue={edit.eventId || ''}
+              disabled={Boolean(edit.registrationId)}
               options={[
                 { value: '', label: '無' },
                 ...(data.events || []).map((e) => ({ value: e.id, label: e.title })),
               ]}
             />
             <TextArea label="備註" name="note" maxLength={5000} defaultValue={edit.note || ''} />
-            <p className="caption">僅登記帳目，不執行線上付款或自動對帳。</p>
+            <p className="caption">
+              {edit.registrationId
+                ? '這筆收入由報名收費產生，金額與關聯活動不能修改，也不能刪除。'
+                : '僅登記帳目，不執行線上付款或自動對帳。'}
+            </p>
           </SaveForm>
         </Modal>
       )}

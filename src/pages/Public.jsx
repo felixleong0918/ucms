@@ -194,6 +194,7 @@ export default function Public({ clubId, eventId }) {
                           note: f.get('note').trim(),
                           checkedIn: false,
                           paid: false,
+                          transactionId: '',
                           ...stamp(),
                         });
                         setVersion((n) => n + 1);

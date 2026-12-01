@@ -128,7 +128,7 @@ docs/                 部署步驟、設計決策與測試紀錄
 design/index.html     最早的視覺草稿，僅供參考
 ```
 
-資料模型：`users`、`admins`、`clubs`，以及每個社團底下的 `members`、`announcements`（含 `reads`）、`tasks`、`meetings`、`events`（含 `registrations`、`forms`、`responses`）、`transactions`、`inventory`、`inventoryMovements`、`blindStructures`。金額以「分」為單位的整數儲存。
+資料模型：`users`、`admins`、`clubs`，以及每個社團底下的 `members`、`announcements`（含 `reads`）、`tasks`、`meetings`、`events`（含 `registrations`、`forms`、`responses`）、`transactions`、`inventory`、`inventoryMovements`、`blindStructures`、`timerLive/current`。金額以「分」為單位的整數儲存。報名文件的 `transactionId` 指向由該筆收費產生的帳目；手動登記的帳目 `registrationId` 為空字串。
 
 ## 測試
 
@@ -164,8 +164,8 @@ Medium 的編輯式排版（襯線大標題、髮絲線、扁平列表）加上 
 ## 已知限制
 
 - 修改原始碼後需要重新執行 `npm run dev`，沒有熱更新。
-- 盲注計時的狀態存在瀏覽器，不跨裝置同步。
-- 活動的收費狀態不會自動產生財務帳目，需另外在財務收支登記。
+- 盲注計時的進行狀態存在 `clubs/{clubId}/timerLive/current`。開始、暫停、下一級、重設與套用結構時寫入；其他裝置約每 2 秒讀取同一個截止時間。還沒有雲端文件時，這台瀏覽器會先留一份備份。
+- 核心幹部與財務幹部可在活動管理把已收費、尚未入帳的報名記入財務。每人一筆收入，金額等於活動費用；同一筆報名不能入帳兩次。已入帳的報名不能改回未收費，對應帳目不能改金額或刪除。
 - 登入狀態存在分頁的 sessionStorage，關閉分頁後需重新登入。
 - 襯線標題使用 Google Fonts 的 Noto Serif TC，離線時會退回系統宋體。
 - 正式環境沒有示範資料；`npm run seed` 只對本機模擬器執行。

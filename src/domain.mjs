@@ -139,6 +139,52 @@ export const timerStart = (levels) => ({
   finished: false,
   deadline: 0,
 });
+export function registrationLink(row) {
+  return typeof row?.transactionId === 'string' ? row.transactionId : '';
+}
+function clipTitle(value) {
+  const text = String(value ?? '').trim();
+  return text.length <= 200 ? text : text.slice(0, 200);
+}
+// 已收費且尚未入帳的報名，每人一筆收入，金額等於活動費用（分）。
+export function feeLedgerEntries(event, registrations, now = new Date()) {
+  if (!event?.id) throw Error('找不到活動');
+  if (!Number.isInteger(event.fee) || event.fee < 0 || event.fee > 10000000000)
+    throw Error('活動費用不正確');
+  if (event.fee === 0) throw Error('活動費用為 0，無法記入財務');
+  const open = (registrations || []).filter((r) => r.paid && !registrationLink(r));
+  if (!open.length) throw Error('沒有尚未入帳的已收費報名');
+  const date = localDate(now instanceof Date ? now : new Date(now));
+  return open.map((registration) => ({
+    registration,
+    transaction: {
+      title: clipTitle(`${event.title} 報名費 ${registration.name}`),
+      type: 'income',
+      amount: event.fee,
+      date,
+      category: '活動收費',
+      eventId: event.id,
+      registrationId: registration.id,
+      note: '由報名收費產生',
+    },
+  }));
+}
+// 寫入共用計時文件的欄位。暫停時截止時間為 0，剩餘秒數才是依據。
+export function timerDocument(text, state) {
+  if (typeof text !== 'string' || !text || text.length > 10000) throw Error('盲注結構無法同步');
+  if (!Number.isInteger(state?.index) || state.index < 0 || state.index > 49)
+    throw Error('計時狀態無法同步');
+  const running = state.running === true,
+    finished = state.finished === true;
+  if (running && finished) throw Error('計時狀態無法同步');
+  const remaining = state.remaining;
+  if (!Number.isInteger(remaining) || remaining < 0 || remaining > 86400)
+    throw Error('計時狀態無法同步');
+  const deadline = running ? state.deadline : 0;
+  if (!Number.isInteger(deadline) || deadline < 0 || (running && deadline === 0))
+    throw Error('計時狀態無法同步');
+  return { text, index: state.index, remaining, running, finished, deadline };
+}
 export function xmlEscape(value) {
   return String(value ?? '')
     .replace(

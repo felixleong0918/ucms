@@ -49,10 +49,15 @@ service cloud.firestore {
     allow read:if staff(c)||resource.data.published==true;
     allow create:if staff(c)&&valid()&&createStamp();allow update:if staff(c)&&valid()&&updateStamp();allow delete:if false;
     match /registrations/{uid}{
-     function valid(){let d=request.resource.data;return d.keys().hasOnly(['name','email','studentId','phone','note','checkedIn','paid','createdAt','updatedAt','createdBy'])&&title(d.name)&&text(d.email,254)&&text(d.studentId,40)&&text(d.phone,40)&&text(d.note,2000)&&d.checkedIn is bool&&d.paid is bool;}
+     function link(){return 'transactionId' in resource.data ? resource.data.transactionId : '';}
+     function valid(){let d=request.resource.data;return d.keys().hasOnly(['name','email','studentId','phone','note','checkedIn','paid','transactionId','createdAt','updatedAt','createdBy'])&&title(d.name)&&text(d.email,254)&&text(d.studentId,40)&&text(d.phone,40)&&text(d.note,2000)&&d.checkedIn is bool&&d.paid is bool&&text(d.transactionId,100);}
+     function posted(){let tx=getAfter(/databases/$(database)/documents/clubs/$(c)/transactions/$(request.resource.data.transactionId)).data;return event().fee>0&&tx.type=='income'&&tx.amount==event().fee&&tx.eventId==e&&tx.registrationId==uid&&tx.category=='活動收費';}
      allow read:if staff(c)||(signed()&&request.auth.uid==uid);
-     allow create:if signed()&&request.auth.uid==uid&&event().published==true&&event().startAt>request.time.toMillis()&&(event().registrationDeadline==0||event().registrationDeadline>=request.time.toMillis())&&valid()&&createStamp()&&request.resource.data.email==request.auth.token.email&&request.resource.data.checkedIn==false&&request.resource.data.paid==false;
-     allow update:if staff(c)&&valid()&&updateStamp()&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkedIn','paid','updatedAt']);
+     allow create:if signed()&&request.auth.uid==uid&&event().published==true&&event().startAt>request.time.toMillis()&&(event().registrationDeadline==0||event().registrationDeadline>=request.time.toMillis())&&valid()&&createStamp()&&request.resource.data.email==request.auth.token.email&&request.resource.data.checkedIn==false&&request.resource.data.paid==false&&request.resource.data.transactionId=='';
+     allow update:if staff(c)&&valid()&&updateStamp()&&(
+      (request.resource.data.transactionId==link()&&(link()==''||request.resource.data.paid==true)&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkedIn','paid','updatedAt','transactionId']))
+      ||(finance(c)&&link()==''&&resource.data.paid==true&&request.resource.data.paid==true&&request.resource.data.transactionId.size()>0&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['transactionId','updatedAt'])&&posted())
+     );
      allow delete:if false;
     }
     match /forms/{id}{
@@ -68,8 +73,16 @@ service cloud.firestore {
     }
    }
    match /transactions/{id}{
-    function valid(){let d=request.resource.data;return d.keys().hasOnly(['title','type','amount','date','category','eventId','note','createdAt','updatedAt','createdBy'])&&title(d.title)&&d.type in ['income','expense']&&d.amount is int&&d.amount>0&&d.amount<=10000000000&&text(d.date,10)&&text(d.category,100)&&text(d.eventId,100)&&text(d.note,5000);}
-    allow read:if finance(c);allow create:if finance(c)&&valid()&&createStamp();allow update:if finance(c)&&valid()&&updateStamp();allow delete:if core(c);
+    function valid(){let d=request.resource.data;return d.keys().hasOnly(['title','type','amount','date','category','eventId','registrationId','note','createdAt','updatedAt','createdBy'])&&title(d.title)&&d.type in ['income','expense']&&d.amount is int&&d.amount>0&&d.amount<=10000000000&&text(d.date,10)&&text(d.category,100)&&text(d.eventId,100)&&text(d.registrationId,100)&&text(d.note,5000);}
+    function fromFee(){let d=request.resource.data;let regPath=/databases/$(database)/documents/clubs/$(c)/events/$(d.eventId)/registrations/$(d.registrationId);let before=get(regPath).data;let after=getAfter(regPath).data;let ev=get(/databases/$(database)/documents/clubs/$(c)/events/$(d.eventId)).data;return d.registrationId.size()>0&&d.type=='income'&&d.category=='活動收費'&&d.amount==ev.fee&&ev.fee>0&&before.paid==true&&(!('transactionId' in before)||before.transactionId=='')&&after.transactionId==id&&after.paid==true;}
+    function linked(){return 'registrationId' in resource.data && resource.data.registrationId.size()>0;}
+    allow read:if finance(c);
+    allow create:if finance(c)&&valid()&&createStamp()&&(request.resource.data.registrationId==''||fromFee());
+    allow update:if finance(c)&&valid()&&updateStamp()&&(
+     (!linked()&&request.resource.data.registrationId=='')
+     ||(linked()&&request.resource.data.registrationId==resource.data.registrationId&&request.resource.data.eventId==resource.data.eventId&&request.resource.data.type==resource.data.type&&request.resource.data.amount==resource.data.amount)
+    );
+    allow delete:if core(c)&&!linked();
    }
    match /inventory/{id}{
     function valid(){let d=request.resource.data;return d.keys().hasOnly(['name','unit','location','quantity','note','lastMovementId','createdAt','updatedAt','createdBy'])&&title(d.name)&&text(d.unit,20)&&text(d.location,200)&&text(d.note,2000)&&d.quantity is int&&d.quantity>=0&&d.quantity<=1000000&&text(d.lastMovementId,100);}
@@ -85,6 +98,10 @@ service cloud.firestore {
    }
    match /blindStructures/{id}{
     function valid(){let d=request.resource.data;return d.keys().hasOnly(['title','text','createdAt','updatedAt','createdBy'])&&title(d.title)&&text(d.text,10000);}
+    allow read:if module(c,'timer')&&staff(c);allow create:if module(c,'timer')&&staff(c)&&valid()&&createStamp();allow update:if module(c,'timer')&&staff(c)&&valid()&&updateStamp();allow delete:if module(c,'timer')&&staff(c);
+   }
+   match /timerLive/{id}{
+    function valid(){let d=request.resource.data;return id=='current'&&d.keys().hasOnly(['text','index','remaining','running','finished','deadline','createdAt','updatedAt','createdBy'])&&text(d.text,10000)&&d.text.size()>0&&d.index is int&&d.index>=0&&d.index<=49&&d.remaining is int&&d.remaining>=0&&d.remaining<=86400&&d.running is bool&&d.finished is bool&&d.deadline is int&&d.deadline>=0&&!(d.running&&d.finished)&&(!d.running||d.deadline>0)&&(!d.running&&d.deadline==0||d.running);}
     allow read:if module(c,'timer')&&staff(c);allow create:if module(c,'timer')&&staff(c)&&valid()&&createStamp();allow update:if module(c,'timer')&&staff(c)&&valid()&&updateStamp();allow delete:if module(c,'timer')&&staff(c);
    }
   }

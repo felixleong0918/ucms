@@ -63,7 +63,7 @@ Design Read
 - 登入後先讀取自己在各社團的角色，社團切換器只列出自己所屬的社團；系統管理者可進入所有社團。
 - 金額以「分」為單位的整數儲存，避免浮點誤差。
 - 庫存數量只能透過「異動」改變；庫存與異動紀錄在同一次 commit 寫入，規則會交叉檢查兩者一致。
-- 盲注計時以截止時間計算剩餘秒數，分頁在背景或重新整理後依實際時間校正；狀態存在瀏覽器。
+- 盲注計時以截止時間計算剩餘秒數。進行狀態存在 `timerLive/current`，操作時才寫入；其他裝置讀到同一個截止時間後在本地校正。暫停時截止時間為 0，以剩餘秒數為準。
 - 報名與回饋以使用者 UID 為文件 ID，因此每人每場活動只有一筆。
 - 系統管理者（`admins/{uid}`）不能從介面或前端寫入，只能由 Firebase Console 或模擬器種子資料建立。
 - 資料層把後端的錯誤代碼轉成中文訊息，包含正式環境設定不完整的情況（API Key 無效、未啟用登入方式、未建立資料庫），讓部署的人能從畫面上判斷缺了哪一步。
@@ -76,11 +76,20 @@ Design Read
 - `clubs/{clubId}/members/{uid}`：姓名、電子郵件、角色（core、officer、finance、member）。
 - `announcements/{id}`（含 `reads/{uid}`）、`tasks/{id}`（保留 `meetingId`）、`meetings/{id}`。
 - `events/{id}`，其下 `registrations/{uid}`、`forms/feedback`、`responses/{uid}`。
-- `transactions/{id}`、`inventory/{id}`、`inventoryMovements/{id}`、`blindStructures/{id}`。
+- `transactions/{id}`：手動帳目的 `registrationId` 為空字串。由報名收費產生的帳目帶報名編號，金額必須等於活動費用，且與報名的 `transactionId` 在同一次 commit 寫入。
+- `inventory/{id}`、`inventoryMovements/{id}`、`blindStructures/{id}`、`timerLive/current`。
+- `registrations/{uid}` 的 `transactionId`：未入帳為空字串；舊文件若沒有這個欄位，規則視同未入帳。
+
+## 收費入帳與計時同步（2026-11-30）
+
+Milestone 2 把這兩項留到下一階段。實作維持「規則把關、一次 commit」的做法，沒有改前端框架或資料層。
+
+- 活動管理的「將已收費記入財務」只出現在核心幹部與財務幹部的畫面。一般幹部即使送出也會被規則拒絕。
+- 計時不每秒寫入。文件只在開始、暫停、下一級、重設、套用結構時更新，並帶上 `updateTime`，避免兩台同時修改時互相覆蓋。前端沒有使用 Firebase SDK，因此以約 2 秒讀取一次代替即時監聽。
 
 ## 目前狀態
 
-- 11 項功能的頁面、路由、登入、社團切換與角色權限已整合，`npm run build` 通過。
+- 11 項功能的頁面、路由、登入、社團切換與角色權限已整合。2026-11-30 再加上收費記入財務與盲注計時跨裝置；正式環境的規則尚未發布。
 - 模擬器啟動、JDK 21 檢查、示範資料、單元測試與整合測試腳本已補齊。
 - 2026-11-18 由使用者完成部署：前端 https://ucms-gamma.vercel.app/ ，後端為 Firebase 專案 `ucms-7a098`，程式碼在 GitHub 的 `felixleong0918/ucms`。
 - 驗證進度與尚未完成的項目見 `docs/TESTING.md`。

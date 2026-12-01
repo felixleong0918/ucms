@@ -207,6 +207,7 @@ async function register(id, eid, user, extra = {}) {
     note: '',
     checkedIn: false,
     paid: false,
+    transactionId: '',
     ...extra,
     ...stamp(user, -4),
   });
@@ -314,6 +315,7 @@ for (const [id, m, rows] of money)
       date: date(days),
       category,
       eventId: '',
+      registrationId: '',
       note: '',
       ...stamp(m.finance, days),
     });

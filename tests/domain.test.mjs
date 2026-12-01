@@ -14,6 +14,8 @@ import {
   parseLevels,
   timerStart,
   advanceTimer,
+  timerDocument,
+  feeLedgerEntries,
   manage,
   financial,
   xmlEscape,
@@ -82,6 +84,32 @@ test('財務結餘：收入減支出', () => {
   assert.equal(balance([{ type: 'expense', amount: 100 }]), -100);
 });
 
+test('收費入帳：只處理已收費且尚未入帳的報名，金額等於活動費用', () => {
+  const event = { id: 'e1', title: '冬至', fee: 15000 };
+  const regs = [
+    { id: 'a', name: '甲', paid: true, transactionId: '' },
+    { id: 'b', name: '乙', paid: false, transactionId: '' },
+    { id: 'c', name: '丙', paid: true, transactionId: 'already' },
+    { id: 'd', name: '丁', paid: true },
+  ];
+  const entries = feeLedgerEntries(event, regs, new Date(2026, 10, 30));
+  assert.deepEqual(
+    entries.map((e) => e.transaction.registrationId),
+    ['a', 'd'],
+  );
+  assert.equal(entries[0].transaction.amount, 15000);
+  assert.equal(entries[0].transaction.type, 'income');
+  assert.equal(entries[0].transaction.category, '活動收費');
+  assert.equal(entries[0].transaction.eventId, 'e1');
+  assert.equal(entries[0].transaction.date, '2026-11-30');
+  assert.equal(entries[0].registration.id, 'a');
+  assert.throws(() => feeLedgerEntries({ ...event, fee: 0 }, regs), /費用為 0/);
+  assert.throws(
+    () => feeLedgerEntries(event, [{ id: 'b', name: '乙', paid: false }]),
+    /沒有尚未入帳/,
+  );
+});
+
 test('庫存異動：不可為零、不可小於零、不可超過上限', () => {
   assert.equal(inventoryNext(10, -3), 7);
   assert.equal(inventoryNext(0, 5), 5);
@@ -144,6 +172,25 @@ test('盲注計時：倒數、切換級別、暫停恢復與結束', () => {
   assert.equal(state.finished, true);
   assert.equal(state.running, false);
   assert.equal(state.remaining, 0);
+});
+
+test('盲注計時：兩台裝置依同一個截止時間得到相同剩餘秒數', () => {
+  const levels = parseLevels('25,50,0,1\n50,100,0,1');
+  const t0 = 1_700_000_000_000;
+  const running = { ...timerStart(levels), running: true, deadline: t0 + 60_000 };
+  const deviceA = advanceTimer(levels, running, t0 + 20_000);
+  const deviceB = advanceTimer(levels, running, t0 + 20_000);
+  assert.equal(deviceA.remaining, 40);
+  assert.equal(deviceB.remaining, deviceA.remaining);
+  assert.equal(deviceA.index, deviceB.index);
+  const nextLevel = advanceTimer(levels, running, t0 + 60_000);
+  assert.equal(nextLevel.index, 1);
+  assert.equal(advanceTimer(levels, running, t0 + 60_000).remaining, nextLevel.remaining);
+  const paused = timerDocument('25,50,0,1', { ...deviceA, running: false, deadline: 999 });
+  assert.equal(paused.deadline, 0);
+  assert.equal(paused.running, false);
+  assert.equal(paused.remaining, 40);
+  assert.throws(() => timerDocument('25,50,0,1', { ...running, finished: true }), /無法同步/);
 });
 
 test('Excel 匯出：產生可解析的 .xlsx，文字經過跳脫', async () => {
