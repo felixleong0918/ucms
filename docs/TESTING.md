@@ -115,7 +115,7 @@
 
 ## 正式環境的檢查（2026-11-18）
 
-使用者已完成部署：前端在 Vercel（https://ucms-gamma.vercel.app/），後端是 Firebase 專案 `ucms-7a098`。以下檢查都沒有註冊帳號、沒有寫入資料。
+使用者已完成部署：前端在 Vercel（https://ucms-ntu.vercel.app/），後端是 Firebase 專案 `ucms-7a098`。以下檢查都沒有註冊帳號、沒有寫入資料。
 
 - **Firebase 專案**（直接呼叫 REST API）：Firestore 資料庫已建立；未登入可以讀取社團清單、讀取社團內部的任務與系統管理者清單會被拒絕（403），與 `firestore.rules` 一致；電子郵件／密碼登入已啟用。沒有逐條比對線上規則與檔案內容。
 - **Vercel 網站**（Chromium）：`config.js` 是正式模式並指向 `ucms-7a098`；登入頁正常顯示、沒有「本機模擬器模式」字樣、Noto Serif TC 有載入；以不存在的帳號登入顯示「帳號或密碼不正確」；公開活動頁成功讀到 Firestore；`vercel.json` 的三個回應標頭都有生效；手機寬度沒有水平溢出；沒有頁面錯誤。
