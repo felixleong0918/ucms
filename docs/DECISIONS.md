@@ -91,5 +91,5 @@ Milestone 2 把這兩項留到下一階段。實作維持「規則把關、一�
 
 - 11 項功能的頁面、路由、登入、社團切換與角色權限已整合。2026-11-30 再加上收費記入財務與盲注計時跨裝置；正式環境的規則尚未發布。
 - 模擬器啟動、JDK 21 檢查、示範資料、單元測試與整合測試腳本已補齊。
-- 2026-11-18 由使用者完成部署：前端 https://ucms-gamma.vercel.app/ ，後端為 Firebase 專案 `ucms-7a098`，程式碼在 GitHub 的 `felixleong0918/ucms`。
+- 2026-11-18 由使用者完成部署：前端 https://ucms-ntu.vercel.app/ ，後端為 Firebase 專案 `ucms-7a098`，程式碼在 GitHub 的 `felixleong0918/ucms`。
 - 驗證進度與尚未完成的項目見 `docs/TESTING.md`。
